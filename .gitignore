@@ -1,0 +1,8 @@
+# Database credentials and local secrets
+config/db.php
+.env
+
+# OS & Editor clutter
+.DS_Store
+Thumbs.db 
+.vscode/
