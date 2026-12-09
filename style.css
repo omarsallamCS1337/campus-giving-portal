@@ -1,0 +1,130 @@
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f4f4f4;
+    color: #111111;
+    margin: 0;
+    padding: 0;
+}
+
+.navbar {
+    background-color: #111111;
+    border-bottom: 4px solid #F47920;
+    padding: 15px 30px;
+    color: white;
+}
+
+.navbar a {
+    color: white;
+    text-decoration: none;
+    margin-right: 18px;
+    font-weight: bold;
+}
+
+.navbar a:hover {
+    color: #F47920;
+}
+
+.brand {
+    color: #F47920 !important;
+    font-size: 20px;
+    margin-right: 30px !important;
+}
+
+.container {
+    max-width: 900px;
+    margin: 25px auto;
+    padding: 0 20px;
+}
+
+.banner {
+    background-color: #111111;
+    color: white;
+    padding: 25px;
+    border-left: 6px solid #F47920;
+    border-radius: 6px;
+    margin-bottom: 20px;
+}
+
+.card {
+    background-color: white;
+    border: 1px solid #dddddd;
+    border-top: 4px solid #F47920;
+    border-radius: 6px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.tag {
+    display: inline-block;
+    background-color: #F47920;
+    color: #111111;
+    font-size: 12px;
+    font-weight: bold;
+    padding: 3px 8px;
+    border-radius: 4px;
+    text-transform: uppercase;
+}
+
+.progress-bar {
+    width: 100%;
+    background-color: #e0e0e0;
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+    margin: 10px 0;
+}
+
+.progress-fill {
+    background-color: #F47920;
+    height: 100%;
+}
+
+.btn {
+    display: inline-block;
+    background-color: #F47920;
+    color: #111111;
+    padding: 9px 16px;
+    text-decoration: none;
+    border: none;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.btn:hover {
+    background-color: #d96412;
+    color: white;
+}
+
+.btn-dark {
+    background-color: #111111;
+    color: white;
+}
+
+input, select, textarea {
+    width: 100%;
+    padding: 8px;
+    margin-top: 5px;
+    margin-bottom: 14px;
+    border: 1px solid #cccccc;
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    background-color: white;
+    margin-bottom: 25px;
+}
+
+th, td {
+    border: 1px solid #dddddd;
+    padding: 10px;
+    text-align: left;
+}
+
+th {
+    background-color: #111111;
+    color: white;
+}
