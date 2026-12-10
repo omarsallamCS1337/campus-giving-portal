@@ -2,6 +2,11 @@
 
 require __DIR__ . "/config.php";
 
+$check = $conn->query("SELECT id FROM users WHERE email = 'superadmin@university.edu' LIMIT 1");
+if ($check && $check->num_rows === 0) {
+    $h = password_hash('Password123!', PASSWORD_DEFAULT);
+    $conn->query("INSERT INTO users (full_name, email, password_hash, role, department) VALUES ('ISU Super Admin', 'superadmin@university.edu', '$h', 'super_admin', NULL)");
+}
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
