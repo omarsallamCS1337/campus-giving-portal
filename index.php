@@ -26,7 +26,7 @@ $campaigns = $conn->query("SELECT c.id, c.title, c.department, c.description, c.
                            FROM campaigns c
                            LEFT JOIN donations d ON c.id = d.campaign_id
                            WHERE $whereClause
-                           GROUP BY c.id ORDER BY c.is_hidden ASC, c.deadline ASC");
+                           GROUP BY c.id ORDER BY c.is_hidden ASC, c.deadline ASC") or die("Error fetching campaigns: " . $conn->error);
 
 ?>
 
@@ -67,7 +67,7 @@ $campaigns = $conn->query("SELECT c.id, c.title, c.department, c.description, c.
             <select id="deptSelect" style="width:200px; margin:0;">
                 <option value="">All Departments</option>
                 <?php
-                $deptRes = $conn->query("SELECT DISTINCT department FROM campaigns WHERE $whereClause ORDER BY department ASC");
+                $deptRes = $conn->query("SELECT DISTINCT c.department FROM campaigns c WHERE $whereClause ORDER BY c.department ASC");
                 while ($d = $deptRes->fetch_assoc()):
                 ?>
                     <option value="<?= htmlspecialchars($d['department']) ?>"><?= htmlspecialchars($d['department']) ?></option>

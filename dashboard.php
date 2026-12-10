@@ -11,7 +11,10 @@ $isSuper = ($_SESSION['role'] === 'super_admin');
 $dept    = $_SESSION['department'] ?? '';
 $adminId = $_SESSION['user_id'];
 $notice  = "";
+$error   = "";
+$deptAdmins = null;
 
+// 1. Create New Campaign
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_campaign'])) {
     $title      = trim($_POST['title'] ?? '');
     $desc       = trim($_POST['description'] ?? '');
@@ -20,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_campaign'])) {
     $targetDept = $isSuper ? trim($_POST['department'] ?? '') : $dept;
 
     if ($title && $desc && $goal > 0 && $deadline && $targetDept) {
-        $stmt = $conn->prepare("INSERT INTO campaigns(title, department, description, goal_amount, deadline, created_by) VALUES(?, ?, ?, ?, ?, ?)");
+        $stmt = $conn->prepare("INSERT INTO campaigns(title, department, description, goal_amount, deadline, is_hidden, created_by) VALUES(?, ?, ?, ?, ?, ?)");
         $stmt->bind_param("sssdsi", $title, $targetDept, $desc, $goal, $deadline, $adminId);
         $stmt->execute();
         $stmt->close();
@@ -28,6 +31,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_campaign'])) {
     }
 }
 
+// 2. Super Admin Only: Delegate Department Admin
+if ($isSuper && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_dept_admin'])) {
+    $adminName  = trim($_POST['admin_name'] ?? '');
+    $adminEmail = trim($_POST['admin_email'] ?? '');
+    $adminPass  = $_POST['admin_password'] ?? '';
+    $adminDept  = trim($_POST['admin_department'] ?? '');
+
+    if (!$adminName || !filter_var($adminEmail, FILTER_VALIDATE_EMAIL) || strlen($adminPass) < 6 || !$adminDept) {
+        $error = "Please provide a valid name, email, department, and password (min 6 characters).";
+    } else {
+        $check = $conn->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+        $check->bind_param("s", $adminEmail);
+        $check->execute();
+        $check->store_result();
+
+        if ($check->num_rows > 0) {
+            $check->close();
+            $hash = password_hash($adminPass, PASSWORD_DEFAULT);
+            $upd = $conn->prepare("UPDATE users SET full_name=?, password_hash=?, role='dept_admin', department=? WHERE email=?");
+            $upd->bind_param("ssss", $adminName, $hash, $adminDept, $adminEmail);
+            $upd->execute();
+            $upd->close();
+            $notice = "Updated existing user $adminEmail to $adminDept Department Admin!";
+        } else {
+            $check->close();
+            $hash = password_hash($adminPass, PASSWORD_DEFAULT);
+            $ins = $conn->prepare("INSERT INTO users (full_name, email, password_hash, role, department) VALUES (?, ?, ?, 'dept_admin', ?)");
+            $ins->bind_param("ssss", $adminName, $adminEmail, $hash, $adminDept);
+            $ins->execute();
+            $ins->close();
+            $notice = "Created $adminDept Department Admin ($adminEmail)!";
+        }
+    }
+}
+
+// 3. Toggle Campaign Visibility
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_id'])) {
     $cid = intval($_POST['toggle_id']);
     if ($isSuper) {
@@ -47,6 +86,7 @@ if ($isSuper) {
                                FROM campaigns c
                                LEFT JOIN donations d ON c.id = d.campaign_id
                                GROUP BY c.id ORDER BY c.department ASC, c.id DESC");
+    $deptAdmins = $conn->query("SELECT full_name, email, department FROM users WHERE role = 'dept_admin' ORDER BY department ASC");
 } else {
     $cStmt = $conn->prepare("SELECT c.*, COALESCE(SUM(d.amount), 0) AS raised
                              FROM campaigns c
@@ -103,6 +143,7 @@ if ($isSuper) {
         </div>
 
         <?php if ($notice) echo "<p style='color:green; font-weight:bold;'>$notice</p>"; ?>
+        <?php if ($error) echo "<p style='color:red; font-weight:bold;'>$error</p>"; ?>
 
         <div class="card">
             <h3>Create New Campaign</h3>
@@ -110,6 +151,8 @@ if ($isSuper) {
                 <input type="hidden" name="add_campaign" value="1">
                 <?php if ($isSuper): ?>
                     <label>Department <input type="text" name="department" placeholder="e.g., History, Athletics, Computer Science" required></label><br>
+                <?php else: ?>
+                    <label>Department (Locked to Role) <input type="text" value="<?= htmlspecialchars($dept) ?>" disabled></label><br>
                 <?php endif; ?>
                 <label>Title <input type="text" name="title" required></label><br>
                 <label>Description <textarea name="description" required></textarea></label><br>
@@ -118,6 +161,38 @@ if ($isSuper) {
                 <button type="submit" class="btn">Create Campaign</button>
             </form>
         </div>
+
+        <?php if ($isSuper): ?>
+        <div class="card">
+            <h3>Delegate Department Admin (Super Admin Only)</h3>
+            <form method="post">
+                <input type="hidden" name="add_dept_admin" value="1">
+                <label>Admin Full Name <input type="text" name="admin_name" placeholder="e.g., History Dept Admin" required></label><br>
+                <label>University Email <input type="email" name="admin_email" placeholder="history.admin@university.edu" required></label><br>
+                <label>Assigned Department <input type="text" name="admin_department" placeholder="e.g., History" required></label><br>
+                <label>Temporary Password <input type="text" name="admin_password" value="Password123!" required></label><br>
+                <button type="submit" class="btn btn-dark">Assign Department Admin</button>
+            </form>
+
+            <?php if ($deptAdmins && $deptAdmins->num_rows > 0): ?>
+                <h4 style="margin-top:16px;">Active Department Admins</h4>
+                <table>
+                    <tr>
+                        <th>Department</th>
+                        <th>Admin Name</th>
+                        <th>Email</th>
+                    </tr>
+                    <?php while ($da = $deptAdmins->fetch_assoc()): ?>
+                        <tr>
+                            <td><strong><?= htmlspecialchars($da['department']) ?></strong></td>
+                            <td><?= htmlspecialchars($da['full_name']) ?></td>
+                            <td><code><?= htmlspecialchars($da['email']) ?></code></td>
+                        </tr>
+                    <?php endwhile; ?>
+                </table>
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
 
         <h3><?= $isSuper ? 'All University Campaigns' : htmlspecialchars($dept) . ' Campaigns' ?></h3>
         <table>
