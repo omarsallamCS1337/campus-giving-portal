@@ -9,7 +9,7 @@ if (!isset($_SESSION['user_id']) || ($_SESSION['role'] !== 'super_admin' && $_SE
 
 $isSuper = ($_SESSION['role'] === 'super_admin');
 $dept    = $_SESSION['department'] ?? '';
-$adminId = $_SESSION['user_id'];
+$adminId = intval($_SESSION['user_id']);
 $notice  = "";
 $error   = "";
 $deptAdmins = null;
@@ -23,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_campaign'])) {
     $targetDept = $isSuper ? trim($_POST['department'] ?? '') : $dept;
 
     if ($title && $desc && $goal > 0 && $deadline && $targetDept) {
-        $stmt = $conn->prepare("INSERT INTO campaigns(title, department, description, goal_amount, deadline, is_hidden, created_by) VALUES(?, ?, ?, ?, ?, ?)");
+        $stmt = $conn->prepare("INSERT INTO campaigns(title, department, description, goal_amount, deadline, is_hidden, created_by) VALUES(?, ?, ?, ?, ?, 0, ?)");
         $stmt->bind_param("sssdsi", $title, $targetDept, $desc, $goal, $deadline, $adminId);
         $stmt->execute();
         $stmt->close();
@@ -66,6 +66,29 @@ if ($isSuper && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_dept_
     }
 }
 
+// 2b. Super Admin Only: Revoke Department Admin (Reassigns campaigns & events first so nothing is lost)
+if ($isSuper && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['revoke_admin_id'])) {
+    $revokeId = intval($_POST['revoke_admin_id']);
+    if ($revokeId > 0 && $revokeId !== $adminId) {
+        $stmt1 = $conn->prepare("UPDATE campaigns SET created_by = ? WHERE created_by = ?");
+        $stmt1->bind_param("ii", $adminId, $revokeId);
+        $stmt1->execute();
+        $stmt1->close();
+
+        $stmt2 = $conn->prepare("UPDATE events SET created_by = ? WHERE created_by = ?");
+        $stmt2->bind_param("ii", $adminId, $revokeId);
+        $stmt2->execute();
+        $stmt2->close();
+
+        $del = $conn->prepare("DELETE FROM users WHERE id = ? AND role = 'dept_admin'");
+        $del->bind_param("i", $revokeId);
+        $del->execute();
+        $del->close();
+
+        $notice = "Department Admin access revoked (all their campaigns and events were preserved).";
+    }
+}
+
 // 3. Toggle Campaign Visibility
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_id'])) {
     $cid = intval($_POST['toggle_id']);
@@ -86,7 +109,7 @@ if ($isSuper) {
                                FROM campaigns c
                                LEFT JOIN donations d ON c.id = d.campaign_id
                                GROUP BY c.id ORDER BY c.department ASC, c.id DESC");
-    $deptAdmins = $conn->query("SELECT full_name, email, department FROM users WHERE role = 'dept_admin' ORDER BY department ASC");
+    $deptAdmins = $conn->query("SELECT id, full_name, email, department FROM users WHERE role = 'dept_admin' ORDER BY department ASC");
 } else {
     $cStmt = $conn->prepare("SELECT c.*, COALESCE(SUM(d.amount), 0) AS raised
                              FROM campaigns c
@@ -181,12 +204,19 @@ if ($isSuper) {
                         <th>Department</th>
                         <th>Admin Name</th>
                         <th>Email</th>
+                        <th>Action</th>
                     </tr>
                     <?php while ($da = $deptAdmins->fetch_assoc()): ?>
                         <tr>
                             <td><strong><?= htmlspecialchars($da['department']) ?></strong></td>
                             <td><?= htmlspecialchars($da['full_name']) ?></td>
                             <td><code><?= htmlspecialchars($da['email']) ?></code></td>
+                            <td>
+                                <form method="post" style="margin:0;">
+                                    <input type="hidden" name="revoke_admin_id" value="<?= $da['id'] ?>">
+                                    <button type="submit" class="btn btn-dark" style="background:#dc2626; padding:5px 10px; font-size:12px;">Revoke Access</button>
+                                </form>
+                            </td>
                         </tr>
                     <?php endwhile; ?>
                 </table>
