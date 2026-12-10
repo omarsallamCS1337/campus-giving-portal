@@ -14,15 +14,20 @@ $notice  = "";
 $error   = "";
 $deptAdmins = null;
 
-// 1. Create New Campaign
+// 1. Create New Campaign (Rejects deadlines before today)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_campaign'])) {
     $title      = trim($_POST['title'] ?? '');
     $desc       = trim($_POST['description'] ?? '');
     $goal       = floatval($_POST['goal_amount'] ?? 0);
-    $deadline   = $_POST['deadline'] ?? '';
+    $deadline   = trim($_POST['deadline'] ?? '');
     $targetDept = $isSuper ? trim($_POST['department'] ?? '') : $dept;
+    $today      = date('Y-m-d');
 
-    if ($title && $desc && $goal > 0 && $deadline && $targetDept) {
+    if (!$title || !$desc || $goal <= 0 || !$deadline || !$targetDept) {
+        $error = "Please fill out all campaign fields with a valid goal amount.";
+    } elseif ($deadline < $today) {
+        $error = "Campaign deadline cannot be in the past. Please choose today ($today) or a future date.";
+    } else {
         $stmt = $conn->prepare("INSERT INTO campaigns(title, department, description, goal_amount, deadline, is_hidden, created_by) VALUES(?, ?, ?, ?, ?, 0, ?)");
         $stmt->bind_param("sssdsi", $title, $targetDept, $desc, $goal, $deadline, $adminId);
         $stmt->execute();
@@ -180,7 +185,9 @@ if ($isSuper) {
                 <label>Title <input type="text" name="title" required></label><br>
                 <label>Description <textarea name="description" required></textarea></label><br>
                 <label>Goal Amount ($) <input type="number" step="0.01" name="goal_amount" required></label><br>
-                <label>Deadline <input type="date" name="deadline" required></label><br>
+                <label>Deadline <input type="date" name="deadline" min="<?= date('Y-m-d') ?>"
+    oninvalid="this.setCustomValidity('Campaign deadline cannot be in the past. Please choose today or a future date.')"
+    oninput="this.setCustomValidity('')" required></label><br>
                 <button type="submit" class="btn">Create Campaign</button>
             </form>
         </div>

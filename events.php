@@ -10,7 +10,7 @@ $isSuper  = ($role === 'super_admin');
 $isDept   = ($role === 'dept_admin');
 $isAdmin  = ($isSuper || $isDept);
 
-// 1. Handle Admin Event Creation (Super Admin or Department Admin)
+// 1. Handle Admin Event Creation (Allows past dates for archival/demo showcases)
 if ($isAdmin && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_event'])) {
     $evTitle    = trim($_POST['title'] ?? '');
     $evDept     = $isSuper ? trim($_POST['department'] ?? '') : ($_SESSION['department'] ?? '');
@@ -21,7 +21,6 @@ if ($isAdmin && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_ev
     $evCap      = intval($_POST['max_capacity'] ?? 0);
     $creatorId  = intval($_SESSION['user_id']);
 
-    // Convert HTML datetime-local (YYYY-MM-DDTHH:MM) to MySQL DATETIME (YYYY-MM-DD HH:MM:SS)
     $evDate = str_replace("T", " ", $evDateRaw);
     if (strlen($evDate) === 16) {
         $evDate .= ":00";
@@ -38,7 +37,34 @@ if ($isAdmin && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_ev
     }
 }
 
-// 2. Handle Event RSVP (Logged-in users only)
+// 1b. Handle Super Admin Event Edit
+if ($isSuper && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_event_id'])) {
+    $editId     = intval($_POST['edit_event_id']);
+    $evTitle    = trim($_POST['title'] ?? '');
+    $evDept     = trim($_POST['department'] ?? '');
+    $evAudience = ($_POST['audience'] ?? 'all') === 'alumni_only' ? 'alumni_only' : 'all';
+    $evDateRaw  = trim($_POST['event_date'] ?? '');
+    $evLocation = trim($_POST['location'] ?? '');
+    $evDesc     = trim($_POST['description'] ?? '');
+    $evCap      = intval($_POST['max_capacity'] ?? 0);
+
+    $evDate = str_replace("T", " ", $evDateRaw);
+    if (strlen($evDate) === 16) {
+        $evDate .= ":00";
+    }
+
+    if ($editId <= 0 || $evTitle === '' || $evDept === '' || $evDate === '' || $evLocation === '' || $evDesc === '' || $evCap <= 0) {
+        $err = "Please fill out all fields with a valid capacity when editing an event.";
+    } else {
+        $updEv = $conn->prepare("UPDATE events SET title=?, department=?, audience=?, event_date=?, location=?, description=?, max_capacity=? WHERE id=?");
+        $updEv->bind_param("ssssssii", $evTitle, $evDept, $evAudience, $evDate, $evLocation, $evDesc, $evCap, $editId);
+        $updEv->execute();
+        $updEv->close();
+        $msg = "Event '" . htmlspecialchars($evTitle) . "' updated successfully!";
+    }
+}
+
+// 2. Handle Event RSVP (Logged-in users only, blocks past events)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['event_id'])) {
     if (!$isLogged) {
         header("Location: login.php?need_login=1");
@@ -50,20 +76,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['event_id'])) {
 
     $ev_title = '';
     $audience = '';
+    $ev_date  = '';
     $max_cap  = 0;
     $taken    = 0;
 
-    $stmt = $conn->prepare("SELECT title, audience, max_capacity,
+    $stmt = $conn->prepare("SELECT title, audience, event_date, max_capacity,
                                    (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id) AS taken
                             FROM events e WHERE id=? LIMIT 1");
     $stmt->bind_param("i", $event_id);
     $stmt->execute();
-    $stmt->bind_result($ev_title, $audience, $max_cap, $taken);
+    $stmt->bind_result($ev_title, $audience, $ev_date, $max_cap, $taken);
     $stmt->fetch();
     $stmt->close();
 
     if ($ev_title === '') {
         $err = "Event not found.";
+    } elseif (strtotime($ev_date) < time()) {
+        $err = "RSVPs are closed because this event has already passed.";
     } elseif ($audience === 'alumni_only' && !in_array($role, ['alumni', 'dept_admin', 'super_admin'], true)) {
         $err = "This event is restricted to ISU Alumni.";
     } elseif ($taken >= $max_cap) {
@@ -88,9 +117,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['event_id'])) {
     }
 }
 
-$events = $conn->query("SELECT e.*, (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id) AS taken FROM events e ORDER BY e.event_date ASC");
+$events = $conn->query("SELECT e.*, (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id) AS taken FROM events e ORDER BY e.event_date DESC");
 
-// Track which events the current logged-in user already RSVP'd to
 $myRsvps = [];
 if ($isLogged) {
     $uid = intval($_SESSION['user_id']);
@@ -160,7 +188,7 @@ if ($isLogged) {
                         <option value="alumni_only">ISU Alumni Only</option>
                     </select>
 
-                    <label>Date & Time</label>
+                    <label>Date & Time (Past dates allowed for archived/past events)</label>
                     <input type="datetime-local" name="event_date" required>
 
                     <label>Venue / Location</label>
@@ -179,35 +207,84 @@ if ($isLogged) {
 
         <?php if ($events->num_rows === 0): ?>
             <div class="card">
-                <h3>No Upcoming Events Yet</h3>
-                <p>No campus or alumni events are scheduled right now. Authorized department administrators can publish new events above.</p>
+                <h3>No Events Yet</h3>
+                <p>No campus or alumni events are listed right now. Authorized department administrators can publish new events above.</p>
             </div>
         <?php endif; ?>
 
         <?php while ($ev = $events->fetch_assoc()):
-            $alreadyGoing = in_array(intval($ev['id']), $myRsvps, true);
+            $evId         = intval($ev['id']);
+            $alreadyGoing = in_array($evId, $myRsvps, true);
+            $isPast       = (strtotime($ev['event_date']) < time());
+            $dtLocalValue = date("Y-m-d\TH:i", strtotime($ev['event_date']));
         ?>
-            <div class="card">
+            <div class="card" style="<?= $isPast ? 'opacity:0.88;' : '' ?>">
                 <span class="tag"><?= htmlspecialchars($ev['department']) ?></span>
                 <?php if ($ev['audience'] === 'alumni_only'): ?>
                     <span class="tag" style="background:#111; color:#F47920;">Alumni Only</span>
                 <?php endif; ?>
+                <?php if ($isPast): ?>
+                    <span class="tag" style="background:#6b7280; color:#fff;">Past Event</span>
+                <?php endif; ?>
+
                 <h2><?= htmlspecialchars($ev['title']) ?></h2>
                 <p><?= htmlspecialchars($ev['description']) ?></p>
                 <p><strong>Date:</strong> <?= htmlspecialchars(date("M j, Y g:i A", strtotime($ev['event_date']))) ?> | <strong>Location:</strong> <?= htmlspecialchars($ev['location']) ?></p>
                 <p><strong>Capacity:</strong> <?= $ev['taken'] ?> / <?= $ev['max_capacity'] ?> spots taken</p>
 
-                <?php if ($alreadyGoing): ?>
-                    <button class="btn" style="background:#15803d;" disabled>RSVP Confirmed &#10003;</button>
-                <?php elseif ($ev['taken'] >= $ev['max_capacity']): ?>
-                    <button class="btn btn-dark" disabled>Event Full</button>
-                <?php elseif (!$isLogged): ?>
-                    <a href="login.php?need_login=1" class="btn">Log In to RSVP</a>
-                <?php else: ?>
-                    <form method="post" style="margin:0;">
-                        <input type="hidden" name="event_id" value="<?= $ev['id'] ?>">
-                        <button type="submit" class="btn">RSVP Now</button>
-                    </form>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                    <?php if ($isPast): ?>
+                        <button class="btn btn-dark" disabled>Event Passed (RSVPs Closed)</button>
+                    <?php elseif ($alreadyGoing): ?>
+                        <button class="btn" style="background:#15803d;" disabled>RSVP Confirmed &#10003;</button>
+                    <?php elseif ($ev['taken'] >= $ev['max_capacity']): ?>
+                        <button class="btn btn-dark" disabled>Event Full</button>
+                    <?php elseif (!$isLogged): ?>
+                        <a href="login.php?need_login=1" class="btn">Log In to RSVP</a>
+                    <?php else: ?>
+                        <form method="post" style="margin:0;">
+                            <input type="hidden" name="event_id" value="<?= $evId ?>">
+                            <button type="submit" class="btn">RSVP Now</button>
+                        </form>
+                    <?php endif; ?>
+
+                    <?php if ($isSuper): ?>
+                        <button type="button" class="btn btn-dark" onclick="document.getElementById('edit-ev-<?= $evId ?>').style.display = (document.getElementById('edit-ev-<?= $evId ?>').style.display === 'none' ? 'block' : 'none');">Edit Event</button>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ($isSuper): ?>
+                    <div id="edit-ev-<?= $evId ?>" style="display:none; margin-top:16px; padding-top:14px; border-top:1px solid #e5e7eb;">
+                        <h4>Edit Event (Super Admin)</h4>
+                        <form method="post">
+                            <input type="hidden" name="edit_event_id" value="<?= $evId ?>">
+                            <label>Event Title</label>
+                            <input type="text" name="title" value="<?= htmlspecialchars($ev['title']) ?>" required>
+
+                            <label>Department</label>
+                            <input type="text" name="department" value="<?= htmlspecialchars($ev['department']) ?>" required>
+
+                            <label>Audience Access</label>
+                            <select name="audience">
+                                <option value="all" <?= $ev['audience'] === 'all' ? 'selected' : '' ?>>Open to All ISU Community</option>
+                                <option value="alumni_only" <?= $ev['audience'] === 'alumni_only' ? 'selected' : '' ?>>ISU Alumni Only</option>
+                            </select>
+
+                            <label>Date & Time</label>
+                            <input type="datetime-local" name="event_date" value="<?= $dtLocalValue ?>" required>
+
+                            <label>Venue / Location</label>
+                            <input type="text" name="location" value="<?= htmlspecialchars($ev['location']) ?>" required>
+
+                            <label>Max Venue Capacity</label>
+                            <input type="number" name="max_capacity" min="1" value="<?= intval($ev['max_capacity']) ?>" required>
+
+                            <label>Event Description</label>
+                            <textarea name="description" rows="3" required><?= htmlspecialchars($ev['description']) ?></textarea>
+
+                            <button type="submit" class="btn">Save Event Changes</button>
+                        </form>
+                    </div>
                 <?php endif; ?>
             </div>
         <?php endwhile; ?>
